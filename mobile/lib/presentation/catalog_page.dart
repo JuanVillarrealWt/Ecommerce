@@ -5,9 +5,11 @@ import 'package:flutter/services.dart';
 
 import '../application/auth_use_cases.dart';
 import '../application/cart_use_cases.dart';
+import '../application/checkout_repository.dart';
 import '../application/checkout_use_cases.dart';
 import '../application/get_categories.dart';
 import '../application/get_products.dart';
+import '../application/product_repository.dart';
 import '../application/customer_features_repository.dart';
 import '../domain/checkout_payment.dart';
 import '../domain/cart.dart';
@@ -21,6 +23,8 @@ import '../infrastructure/stripe_checkout_platform.dart' as stripe_checkout;
 
 class CatalogPage extends StatefulWidget {
   const CatalogPage({
+    required this.isAdmin,
+    required this.updateCatalogProduct,
     required this.getProducts,
     required this.getCategories,
     required this.getCart,
@@ -33,6 +37,7 @@ class CatalogPage extends StatefulWidget {
     required this.getCurrentCustomer,
     required this.onNavigateToAuth,
     required this.onNavigateToOrders,
+    this.onAccountBlocked,
     required this.isDarkMode,
     required this.onToggleTheme,
     required this.cartSyncVersion,
@@ -41,6 +46,8 @@ class CatalogPage extends StatefulWidget {
   });
 
   final GetProducts getProducts;
+  final bool isAdmin;
+  final UpdateCatalogProductUseCase updateCatalogProduct;
   final GetCategories getCategories;
   final GetCart getCart;
   final AddProductToCart addProductToCart;
@@ -52,6 +59,7 @@ class CatalogPage extends StatefulWidget {
   final GetCurrentCustomerUseCase getCurrentCustomer;
   final VoidCallback onNavigateToAuth;
   final VoidCallback onNavigateToOrders;
+  final Future<void> Function()? onAccountBlocked;
   final bool isDarkMode;
   final VoidCallback onToggleTheme;
   final int cartSyncVersion;
@@ -275,6 +283,14 @@ class _CatalogPageState extends State<CatalogPage> {
   }
 
   Future<void> _refreshCartCount() async {
+    if (widget.isAdmin) {
+      if (mounted)
+        setState(() {
+          _cartCount = 0;
+          _cartQuantities.clear();
+        });
+      return;
+    }
     final cart = await widget.getCart();
     if (mounted) {
       final quantities = <int, int>{};
@@ -1028,6 +1044,32 @@ class _CatalogPageState extends State<CatalogPage> {
                                         return;
                                       }
                                       setSheetState(() => isSubmitting = false);
+                                      if (e is BlockedCustomerException) {
+                                        Navigator.pop(sheetContext);
+                                        await widget.onAccountBlocked?.call();
+                                        if (mounted && context.mounted) {
+                                          showDialog<void>(
+                                            context: context,
+                                            barrierDismissible: false,
+                                            builder: (ctx) => AlertDialog(
+                                              title: const Text(
+                                                'Cuenta bloqueada',
+                                              ),
+                                              content: Text(e.message),
+                                              actions: [
+                                                FilledButton(
+                                                  onPressed: () =>
+                                                      Navigator.pop(ctx),
+                                                  child: const Text(
+                                                    'Entendido',
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                        }
+                                        return;
+                                      }
                                       if (mounted) {
                                         final message = e
                                             .toString()
@@ -1164,15 +1206,16 @@ class _CatalogPageState extends State<CatalogPage> {
                 });
               },
             ),
-          IconButton(
-            tooltip: 'Carrito ($_cartCount)',
-            onPressed: _showCart,
-            icon: Badge(
-              label: Text('$_cartCount'),
-              isLabelVisible: _cartCount > 0,
-              child: const Icon(Icons.shopping_cart_outlined),
+          if (!widget.isAdmin)
+            IconButton(
+              tooltip: 'Carrito ($_cartCount)',
+              onPressed: _showCart,
+              icon: Badge(
+                label: Text('$_cartCount'),
+                isLabelVisible: _cartCount > 0,
+                child: const Icon(Icons.shopping_cart_outlined),
+              ),
             ),
-          ),
           IconButton(
             tooltip: widget.isDarkMode ? 'Modo claro' : 'Modo oscuro',
             icon: Icon(widget.isDarkMode ? Icons.light_mode : Icons.dark_mode),
@@ -1388,6 +1431,7 @@ class _CatalogPageState extends State<CatalogPage> {
   }) => _ProductCard(
     key: ValueKey(product.id),
     product: product,
+    isAdmin: widget.isAdmin,
     isGrid: isGrid,
     isPurchased: _purchasedProductIds.contains(product.id),
     cartQuantity: _cartQuantities[product.id] ?? 0,
@@ -1396,19 +1440,41 @@ class _CatalogPageState extends State<CatalogPage> {
       await _refreshCartCount();
     },
     onTap: () async {
-      final cart = await widget.getCart();
-      final inCartQty = cart.items
-          .where((item) => item.product.id == product.id)
-          .fold<int>(0, (total, item) => total + item.quantity);
+      final inCartQty = widget.isAdmin
+          ? 0
+          : (await widget.getCart()).items
+                .where((item) => item.product.id == product.id)
+                .fold<int>(0, (total, item) => total + item.quantity);
+      final categoryOptions = widget.isAdmin
+          ? await widget.getCategories()
+          : const <Category>[];
+      if (!context.mounted) return;
       Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => ProductDetailPage(
             product: product,
+            isAdmin: widget.isAdmin,
+            onAdminUpdateProduct: widget.isAdmin
+                ? (name, description, price, categoryId, image) async {
+                    await widget.updateCatalogProduct(
+                      id: product.id,
+                      name: name,
+                      description: description,
+                      price: price,
+                      categoryId: categoryId,
+                      image: image,
+                    );
+                    if (mounted) _loadProducts();
+                  }
+                : null,
+            categories: categoryOptions,
             customerFeaturesRepository: widget.customerFeaturesRepository,
             isFavorite: _favoriteProductIds.contains(product.id),
             onToggleFavorite: () => _toggleFavorite(product),
-            maxAvailableQuantity: product.stock - inCartQty,
+            maxAvailableQuantity: widget.isAdmin
+                ? null
+                : product.stock - inCartQty,
             onAddToCart: (p, q) async {
               await widget.addProductToCart(p, quantity: q);
               await _refreshCartCount();
@@ -1464,6 +1530,7 @@ Widget _cartProductThumbnail(Product product, {required double size}) {
 class _ProductCard extends StatefulWidget {
   const _ProductCard({
     required this.product,
+    this.isAdmin = false,
     required this.onTap,
     required this.onAddToCart,
     this.cartQuantity = 0,
@@ -1473,6 +1540,7 @@ class _ProductCard extends StatefulWidget {
   });
 
   final Product product;
+  final bool isAdmin;
   final VoidCallback onTap;
   final Future<void> Function() onAddToCart;
   final int cartQuantity;
@@ -1638,14 +1706,15 @@ class _ProductCardState extends State<_ProductCard> {
                             ],
                           ),
                         ),
-                        IconButton.filledTonal(
-                          tooltip: 'Agregar al carrito',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: hasStock && !_isAdding && !_justAdded
-                              ? _addToCart
-                              : null,
-                          icon: cartIcon,
-                        ),
+                        if (!widget.isAdmin)
+                          IconButton.filledTonal(
+                            tooltip: 'Agregar al carrito',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: hasStock && !_isAdding && !_justAdded
+                                ? _addToCart
+                                : null,
+                            icon: cartIcon,
+                          ),
                       ],
                     ),
                   ],
@@ -1773,13 +1842,14 @@ class _ProductCardState extends State<_ProductCard> {
                       ),
                     ),
                     const SizedBox(width: 4),
-                    IconButton.filledTonal(
-                      tooltip: 'Agregar al carrito',
-                      onPressed: hasStock && !_isAdding && !_justAdded
-                          ? _addToCart
-                          : null,
-                      icon: cartIcon,
-                    ),
+                    if (!widget.isAdmin)
+                      IconButton.filledTonal(
+                        tooltip: 'Agregar al carrito',
+                        onPressed: hasStock && !_isAdding && !_justAdded
+                            ? _addToCart
+                            : null,
+                        icon: cartIcon,
+                      ),
                   ],
                 ),
               ),

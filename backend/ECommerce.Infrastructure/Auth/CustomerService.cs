@@ -66,7 +66,7 @@ public sealed class CustomerService : ICustomerService
             customers.Add(entity);
             await SaveCustomersAsync(customers, cancellationToken);
 
-            return new Customer(entity.Id, entity.Name, entity.Email, entity.PartnerId, entity.Province, entity.Phone);
+            return ToDomain(entity);
         }
         finally
         {
@@ -82,6 +82,16 @@ public sealed class CustomerService : ICustomerService
         if (customer is null || !VerifyPassword(password, customer.Salt, customer.PasswordHash))
             throw new UnauthorizedAccessException("Credenciales incorrectas.");
 
+        var activeInOdoo = await GetOdooPartnerActiveAsync(customer.PartnerId, cancellationToken);
+        if (activeInOdoo.HasValue && customer.IsBlocked == activeInOdoo.Value)
+        {
+            customer.IsBlocked = !activeInOdoo.Value;
+            await SaveCustomersAsync(customers, cancellationToken);
+        }
+
+        if (customer.IsBlocked)
+            throw new UnauthorizedAccessException("Usuario bloqueado. Desbloquéalo desde Odoo para iniciar sesión.");
+
         // Sincronizar también cuentas antiguas; Odoo conserva el perfil compartido entre dispositivos.
         var realPartnerId = await GetOrCreateOdooPartnerAsync(
             customer.Name,
@@ -96,18 +106,122 @@ public sealed class CustomerService : ICustomerService
             _logger.LogInformation("Partner de Odoo para {Email} actualizado a ID {PartnerId}.", customer.Email, realPartnerId);
         }
 
-        var token = SimpleTokenService.GenerateToken(customer.Id, customer.Name, customer.Email, customer.PartnerId);
-        var domainCustomer = new Customer(customer.Id, customer.Name, customer.Email, customer.PartnerId, customer.Province, customer.Phone);
+        var isAdmin = IsConfiguredAdmin(customer.Email);
+        var token = SimpleTokenService.GenerateToken(customer.Id, customer.Name, customer.Email, customer.PartnerId, isAdmin);
+        var domainCustomer = ToDomain(customer, isAdmin);
 
         return (domainCustomer, token);
     }
 
     public async Task<Customer?> GetCustomerByIdAsync(int id, CancellationToken cancellationToken = default)
     {
-        var customers = await LoadCustomersAsync(cancellationToken);
-        var entity = customers.FirstOrDefault(c => c.Id == id);
-        return entity is null ? null : new Customer(entity.Id, entity.Name, entity.Email, entity.PartnerId, entity.Province, entity.Phone);
+        await _semaphore.WaitAsync(cancellationToken);
+        try
+        {
+            var customers = await LoadCustomersAsync(cancellationToken);
+            var entity = customers.FirstOrDefault(c => c.Id == id);
+            return entity is null ? null : ToDomain(entity);
+        }
+        finally { _semaphore.Release(); }
     }
+
+    public async Task<IReadOnlyList<Customer>> GetAllAsync(CancellationToken cancellationToken = default)
+    {
+        var customers = await LoadCustomersAsync(cancellationToken);
+        return customers.Select(customer => ToDomain(customer)).ToArray();
+    }
+
+    public async Task<Customer> UpdateProfileImageAsync(int id, string? image, CancellationToken cancellationToken = default)
+    {
+        await _semaphore.WaitAsync(cancellationToken);
+        try
+        {
+            var customers = await LoadCustomersAsync(cancellationToken);
+            var entity = customers.FirstOrDefault(item => item.Id == id) ?? throw new KeyNotFoundException("No se encontró el perfil del cliente.");
+            entity.ProfileImage = image;
+            await SaveCustomersAsync(customers, cancellationToken);
+            return ToDomain(entity);
+        }
+        finally { _semaphore.Release(); }
+    }
+
+    public async Task ChangePasswordAsync(int id, string currentPassword, string newPassword, CancellationToken cancellationToken = default)
+    {
+        await _semaphore.WaitAsync(cancellationToken);
+        try
+        {
+            var customers = await LoadCustomersAsync(cancellationToken);
+            var entity = customers.FirstOrDefault(item => item.Id == id) ?? throw new KeyNotFoundException("No se encontró el perfil del cliente.");
+            if (!VerifyPassword(currentPassword, entity.Salt, entity.PasswordHash)) throw new UnauthorizedAccessException("La contraseña actual es incorrecta.");
+            entity.Salt = GenerateSalt();
+            entity.PasswordHash = HashPassword(newPassword, entity.Salt);
+            await SaveCustomersAsync(customers, cancellationToken);
+        }
+        finally { _semaphore.Release(); }
+    }
+
+    public async Task SetBlockedAsync(int id, bool blocked, CancellationToken cancellationToken = default)
+    {
+        int partnerId;
+        await _semaphore.WaitAsync(cancellationToken);
+        try
+        {
+            var customers = await LoadCustomersAsync(cancellationToken);
+            var entity = customers.FirstOrDefault(item => item.Id == id) ?? throw new KeyNotFoundException("No se encontró el cliente.");
+            entity.IsBlocked = blocked;
+            partnerId = entity.PartnerId;
+            await SaveCustomersAsync(customers, cancellationToken);
+        }
+        finally { _semaphore.Release(); }
+
+        await SetOdooPartnerActiveAsync(partnerId, !blocked, cancellationToken);
+    }
+
+    public async Task<bool> IsPartnerBlockedAsync(int partnerId, CancellationToken cancellationToken = default)
+    {
+        var activeInOdoo = await GetOdooPartnerActiveAsync(partnerId, cancellationToken);
+
+        await _semaphore.WaitAsync(cancellationToken);
+        try
+        {
+            var customers = await LoadCustomersAsync(cancellationToken);
+            var entity = customers.FirstOrDefault(item => item.PartnerId == partnerId);
+            if (entity is null) return activeInOdoo == false;
+
+            if (activeInOdoo.HasValue && entity.IsBlocked == activeInOdoo.Value)
+            {
+                entity.IsBlocked = !activeInOdoo.Value;
+                await SaveCustomersAsync(customers, cancellationToken);
+            }
+
+            return entity.IsBlocked;
+        }
+        finally { _semaphore.Release(); }
+    }
+
+    public async Task BlockByPartnerIdAsync(int partnerId, CancellationToken cancellationToken = default)
+    {
+        await _semaphore.WaitAsync(cancellationToken);
+        try
+        {
+            var customers = await LoadCustomersAsync(cancellationToken);
+            var entity = customers.FirstOrDefault(item => item.PartnerId == partnerId);
+            if (entity is not null)
+            {
+                entity.IsBlocked = true;
+                await SaveCustomersAsync(customers, cancellationToken);
+            }
+        }
+        finally { _semaphore.Release(); }
+
+        await SetOdooPartnerActiveAsync(partnerId, false, cancellationToken);
+    }
+
+    private static bool IsConfiguredAdmin(string email) => (Environment.GetEnvironmentVariable("Admin__Emails") ?? string.Empty)
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Contains(email, StringComparer.OrdinalIgnoreCase);
+
+    private static Customer ToDomain(CustomerEntity entity, bool? isAdmin = null) => new(entity.Id, entity.Name, entity.Email, entity.PartnerId, entity.Province, entity.Phone, entity.ProfileImage, isAdmin ?? IsConfiguredAdmin(entity.Email), entity.IsBlocked);
 
     public async Task<Customer> UpdateProfileAsync(int id, string name, string province, string phone, CancellationToken cancellationToken = default)
     {
@@ -123,7 +237,7 @@ public sealed class CustomerService : ICustomerService
             entity.Phone = phone;
             entity.PartnerId = partnerId;
             await SaveCustomersAsync(customers, cancellationToken);
-            return new Customer(entity.Id, entity.Name, entity.Email, entity.PartnerId, entity.Province, entity.Phone);
+            return ToDomain(entity);
         }
         finally { _semaphore.Release(); }
     }
@@ -248,11 +362,12 @@ public sealed class CustomerService : ICustomerService
             if (stateId is null)
                 throw new CustomerSyncException($"Odoo no tiene registrada la provincia '{province}' para Ecuador. Agrégala en Contactos/Configuración y vuelve a intentar.");
 
-            // 1. Buscar si ya existe por email
+            // 1. Buscar si ya existe por email (incluyendo archivados)
             using var searchRequest = CreateOdooRequest(HttpMethod.Post, "/json/2/res.partner/search_read", new
             {
                 domain = new object[] { new object[] { "email", "ilike", email } },
                 fields = new[] { "id", "name", "email" },
+                context = new Dictionary<string, object> { ["active_test"] = false },
                 limit = 50
             });
 
@@ -335,6 +450,64 @@ public sealed class CustomerService : ICustomerService
         {
             _logger.LogError(ex, "No se pudo sincronizar el cliente {Email} con Odoo.", email);
             throw new CustomerSyncException("No se pudo guardar el cliente en Odoo. No se creó la cuenta.", ex);
+        }
+    }
+
+    private async Task<bool?> GetOdooPartnerActiveAsync(int partnerId, CancellationToken cancellationToken)
+    {
+        if (partnerId <= 0 || string.IsNullOrWhiteSpace(_odooOptions.ApiKey) || string.IsNullOrWhiteSpace(_odooOptions.Database))
+            return null;
+
+        try
+        {
+            using var request = CreateOdooRequest(HttpMethod.Post, "/json/2/res.partner/search_read", new
+            {
+                domain = new object[] { new object[] { "id", "=", partnerId } },
+                fields = new[] { "id", "active" },
+                context = new Dictionary<string, object> { ["active_test"] = false },
+                limit = 1
+            });
+            using var response = await _http.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode) return null;
+
+            using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
+                return null;
+
+            var partner = doc.RootElement[0];
+            if (partner.TryGetProperty("active", out var activeProp) &&
+                (activeProp.ValueKind == JsonValueKind.True || activeProp.ValueKind == JsonValueKind.False))
+            {
+                return activeProp.GetBoolean();
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
+        {
+            _logger.LogWarning(ex, "No se pudo consultar el estado active en Odoo para el partner {PartnerId}.", partnerId);
+            return null;
+        }
+    }
+
+    private async Task SetOdooPartnerActiveAsync(int partnerId, bool active, CancellationToken cancellationToken)
+    {
+        if (partnerId <= 0 || string.IsNullOrWhiteSpace(_odooOptions.ApiKey) || string.IsNullOrWhiteSpace(_odooOptions.Database))
+            return;
+
+        try
+        {
+            using var request = CreateOdooRequest(HttpMethod.Post, "/json/2/res.partner/write", new
+            {
+                ids = new[] { partnerId },
+                vals = new Dictionary<string, object> { ["active"] = active }
+            });
+            using var response = await _http.SendAsync(request, cancellationToken);
+            response.EnsureSuccessStatusCode();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogWarning(ex, "No se pudo actualizar active={Active} en Odoo para el partner {PartnerId}.", active, partnerId);
         }
     }
 

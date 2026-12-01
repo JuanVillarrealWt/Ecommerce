@@ -16,6 +16,9 @@ public interface IOrderService
         await GetOrderByIdAsync(orderId, cancellationToken)
             ?? throw new InvalidOperationException("El servicio de pedidos no puede confirmar esta cotización.");
 
+    Task EnsureCustomerInvoiceAsync(int orderId, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
     Task<Order> CreateOrderAsync(
         int partnerId,
         string clientOrderRef,

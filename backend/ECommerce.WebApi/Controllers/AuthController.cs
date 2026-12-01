@@ -111,5 +111,27 @@ public sealed class AuthController(
         catch (KeyNotFoundException ex) { return NotFound(new ProblemDetails { Title = "Perfil no encontrado", Detail = ex.Message }); }
         catch (CustomerSyncException ex) { return StatusCode(StatusCodes.Status503ServiceUnavailable, new ProblemDetails { Title = "No se pudo sincronizar con Odoo", Detail = ex.Message }); }
     }
+
+    [Authorize]
+    [HttpPut("profile/image")]
+    public async Task<ActionResult<CustomerDto>> UpdateProfileImage([FromBody] UpdateProfileImageRequest request, CancellationToken ct)
+    {
+        if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id)) return Unauthorized();
+        if (request.Image is { Length: > 7_000_000 }) return BadRequest(new ProblemDetails { Title = "Imagen demasiado grande", Detail = "La foto debe pesar menos de 5 MB." });
+        if (request.Image is not null && !request.Image.StartsWith("data:image/", StringComparison.Ordinal)) return BadRequest(new ProblemDetails { Title = "Formato inválido", Detail = "Envía una imagen en formato data:image." });
+        return Ok(CustomerDto.From(await customers.UpdateProfileImageAsync(id, request.Image, ct)));
+    }
+
+    [Authorize]
+    [HttpPut("password")]
+    public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request, CancellationToken ct)
+    {
+        if (!int.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id)) return Unauthorized();
+        if (request.NewPassword.Length is < 8 or > 50 || request.NewPassword.Contains("  ") ||
+            !System.Text.RegularExpressions.Regex.IsMatch(request.NewPassword, @"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).+$"))
+            return BadRequest(new ProblemDetails { Title = "Contraseña inválida", Detail = "Usa 8–50 caracteres con mayúscula, minúscula, número y símbolo." });
+        try { await customers.ChangePasswordAsync(id, request.CurrentPassword, request.NewPassword, ct); return NoContent(); }
+        catch (UnauthorizedAccessException ex) { return Unauthorized(new ProblemDetails { Title = "No autorizado", Detail = ex.Message }); }
+    }
 }
 

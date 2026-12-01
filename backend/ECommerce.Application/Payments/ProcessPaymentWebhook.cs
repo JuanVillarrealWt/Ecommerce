@@ -35,6 +35,9 @@ public sealed class ProcessPaymentWebhook(
                 var confirmedOrder = await orderService.ConfirmOrderAsync(
                     attempt.OrderId,
                     cancellationToken);
+                await orderService.EnsureCustomerInvoiceAsync(
+                    attempt.OrderId,
+                    cancellationToken);
                 await orderSnapshots.CaptureIfMissingAsync(
                     confirmedOrder,
                     cancellationToken);

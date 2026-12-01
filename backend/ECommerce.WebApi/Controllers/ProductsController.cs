@@ -6,7 +6,7 @@ namespace ECommerce.WebApi.Controllers;
 
 [ApiController]
 [Route("api/products")]
-public sealed class ProductsController(GetProducts getProducts, GetProduct getProduct) : ControllerBase
+public sealed class ProductsController(GetProducts getProducts, GetProduct getProduct, UpdateCatalogProduct updateProduct) : ControllerBase
 {
     [HttpGet]
     [ProducesResponseType<IReadOnlyList<ProductResponse>>(StatusCodes.Status200OK)]
@@ -20,6 +20,21 @@ public sealed class ProductsController(GetProducts getProducts, GetProduct getPr
     {
         var product = await getProduct.ExecuteAsync(id, cancellationToken);
         return product is null ? NotFound() : Ok(ProductResponse.From(product));
+    }
+
+    [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+    [HttpPut("{id:int}")]
+    public async Task<ActionResult<ProductResponse>> Update(int id, [FromBody] UpdateProductRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var product = await updateProduct.ExecuteAsync(id, request.Name, request.Description ?? string.Empty, request.Price, request.CategoryId, request.Image, ct);
+            return product is null ? NotFound() : Ok(ProductResponse.From(product));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new ProblemDetails { Title = "Datos de producto inválidos", Detail = ex.Message });
+        }
     }
 
     [HttpGet("{id:int}/image")]
@@ -46,3 +61,5 @@ public sealed class ProductsController(GetProducts getProducts, GetProduct getPr
         }
     }
 }
+
+public sealed record UpdateProductRequest(string Name, string? Description, decimal Price, int? CategoryId = null, string? Image = null);

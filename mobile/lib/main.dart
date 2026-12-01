@@ -7,7 +7,9 @@ import 'application/checkout_use_cases.dart';
 import 'application/get_categories.dart';
 import 'application/get_products.dart';
 import 'application/order_use_cases.dart';
+import 'application/product_repository.dart';
 import 'infrastructure/api_auth_repository.dart';
+import 'infrastructure/api_admin_catalog_repository.dart';
 import 'infrastructure/api_checkout_repository.dart';
 import 'infrastructure/api_cart_repository.dart';
 import 'infrastructure/api_config.dart';
@@ -35,6 +37,10 @@ Future<void> main() async {
   final productRepo = ApiProductRepository(baseUrl: baseUrl);
   final categoryRepo = ApiCategoryRepository(baseUrl: baseUrl);
   final authRepo = ApiAuthRepository(baseUrl: baseUrl);
+  final adminCatalogRepo = ApiAdminCatalogRepository(
+    authRepo,
+    baseUrl: baseUrl,
+  );
   await authRepo.restoreSession();
   final customerFeaturesRepo = ApiCustomerFeaturesRepository(
     authRepo,
@@ -59,6 +65,10 @@ Future<void> main() async {
   final registerCustomer = RegisterCustomerUseCase(authRepo);
   final loginCustomer = LoginCustomerUseCase(authRepo);
   final updateCustomerProfile = UpdateCustomerProfileUseCase(authRepo);
+  final updateProfileImage = UpdateProfileImageUseCase(authRepo);
+  final changePassword = ChangePasswordUseCase(authRepo);
+  final adminDashboard = AdminDashboardUseCase(authRepo);
+  final updateCatalogProduct = UpdateCatalogProductUseCase(adminCatalogRepo);
   final logoutCustomer = LogoutCustomerUseCase(authRepo);
   final getCurrentCustomer = GetCurrentCustomerUseCase(authRepo);
 
@@ -82,6 +92,10 @@ Future<void> main() async {
       registerCustomer: registerCustomer,
       loginCustomer: loginCustomer,
       updateCustomerProfile: updateCustomerProfile,
+      updateProfileImage: updateProfileImage,
+      changePassword: changePassword,
+      adminDashboard: adminDashboard,
+      updateCatalogProduct: updateCatalogProduct,
       logoutCustomer: logoutCustomer,
       getCurrentCustomer: getCurrentCustomer,
       startCheckout: startCheckout,
@@ -108,6 +122,10 @@ class ECommerceApp extends StatefulWidget {
     required this.registerCustomer,
     required this.loginCustomer,
     required this.updateCustomerProfile,
+    required this.updateProfileImage,
+    required this.changePassword,
+    required this.adminDashboard,
+    required this.updateCatalogProduct,
     required this.logoutCustomer,
     required this.getCurrentCustomer,
     required this.startCheckout,
@@ -131,6 +149,10 @@ class ECommerceApp extends StatefulWidget {
   final RegisterCustomerUseCase registerCustomer;
   final LoginCustomerUseCase loginCustomer;
   final UpdateCustomerProfileUseCase updateCustomerProfile;
+  final UpdateProfileImageUseCase updateProfileImage;
+  final ChangePasswordUseCase changePassword;
+  final AdminDashboardUseCase adminDashboard;
+  final UpdateCatalogProductUseCase updateCatalogProduct;
   final LogoutCustomerUseCase logoutCustomer;
   final GetCurrentCustomerUseCase getCurrentCustomer;
   final StartCheckoutUseCase startCheckout;
@@ -190,6 +212,10 @@ class _ECommerceAppState extends State<ECommerceApp> {
         markOrderReceived: widget.markOrderReceived,
         loginCustomer: widget.loginCustomer,
         updateCustomerProfile: widget.updateCustomerProfile,
+        updateProfileImage: widget.updateProfileImage,
+        changePassword: widget.changePassword,
+        adminDashboard: widget.adminDashboard,
+        updateCatalogProduct: widget.updateCatalogProduct,
         registerCustomer: widget.registerCustomer,
         logoutCustomer: widget.logoutCustomer,
         getCurrentCustomer: widget.getCurrentCustomer,

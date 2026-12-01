@@ -10,6 +10,7 @@ $jwtSecret = ""
 $stripeSecretKey = ""
 $stripeWebhookSecret = ""
 $stripeCurrency = "usd"
+$adminEmails = $env:Admin__Emails
 if (Test-Path $envFile) {
     Get-Content $envFile | ForEach-Object {
         $line = $_.Trim()
@@ -24,6 +25,7 @@ if (Test-Path $envFile) {
             if ($k -eq "STRIPE_SECRET_KEY" -and $v) { $stripeSecretKey = $v }
             if ($k -eq "STRIPE_WEBHOOK_SECRET" -and $v) { $stripeWebhookSecret = $v }
             if ($k -eq "STRIPE_CURRENCY" -and $v) { $stripeCurrency = $v }
+            if ($k -eq "ADMIN_EMAILS" -and $v) { $adminEmails = $v }
         }
     }
 }
@@ -55,6 +57,7 @@ $env:Jwt__Secret = $jwtSecret
 $env:Stripe__SecretKey = $stripeSecretKey
 $env:Stripe__WebhookSecret = $stripeWebhookSecret
 $env:Stripe__Currency = $stripeCurrency
+$env:Admin__Emails = $adminEmails
 
 $existingListener = Get-NetTCPConnection -State Listen -LocalPort 5000 -ErrorAction SilentlyContinue |
     Select-Object -First 1

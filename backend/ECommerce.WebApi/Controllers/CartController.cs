@@ -7,7 +7,7 @@ namespace ECommerce.WebApi.Controllers;
 
 [ApiController]
 [Route("api/cart")]
-[Authorize]
+[Authorize(Roles = "Customer")]
 public sealed class CartController(IAccountCartStore cartStore) : ControllerBase
 {
     [HttpGet]

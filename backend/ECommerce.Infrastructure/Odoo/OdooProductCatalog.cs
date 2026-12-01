@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 
 namespace ECommerce.Infrastructure.Odoo;
 
-public sealed class OdooProductCatalog(HttpClient http, IOptions<OdooOptions> options) : IProductCatalog
+public sealed class OdooProductCatalog(HttpClient http, IOptions<OdooOptions> options) : IProductCatalog, IAdminProductCatalog
 {
     private readonly OdooOptions _options = options.Value;
     private static readonly ConcurrentDictionary<int, Product> ProductCache = new();
@@ -59,6 +59,38 @@ public sealed class OdooProductCatalog(HttpClient http, IOptions<OdooOptions> op
     {
         await EnsureCacheLoadedAsync(cancellationToken);
         return ProductCache.TryGetValue(id, out var product) ? product : null;
+    }
+
+    public async Task UpdateProductAsync(int id, string name, string description, decimal price, int? categoryId, string? image, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(_options.ApiKey) || string.IsNullOrWhiteSpace(_options.Database))
+            throw new InvalidOperationException("Falta configurar Odoo:Database y Odoo:ApiKey.");
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/json/2/product.product/write");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.ApiKey);
+        request.Headers.Add("X-Odoo-Database", _options.Database);
+        var values = new Dictionary<string, object>
+        {
+            ["name"] = name,
+            ["description_sale"] = description,
+            ["list_price"] = price
+        };
+        if (categoryId is int selectedCategory) values["categ_id"] = selectedCategory;
+        if (image is not null)
+        {
+            var marker = image.IndexOf(";base64,", StringComparison.OrdinalIgnoreCase);
+            values["image_1920"] = image[(marker + 8)..];
+        }
+        request.Content = JsonContent.Create(new
+        {
+            ids = new[] { id },
+            vals = values
+        });
+        using var response = await http.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        var result = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!bool.TryParse(result, out var updated) || !updated)
+            throw new InvalidOperationException("Odoo no confirmó la actualización del producto.");
+        await InvalidateCacheAsync(cancellationToken);
     }
 
     private async Task EnsureCacheLoadedAsync(CancellationToken cancellationToken)

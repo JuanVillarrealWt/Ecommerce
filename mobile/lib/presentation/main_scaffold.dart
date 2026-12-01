@@ -6,8 +6,10 @@ import '../application/checkout_use_cases.dart';
 import '../application/get_categories.dart';
 import '../application/get_products.dart';
 import '../application/order_use_cases.dart';
+import '../application/product_repository.dart';
 import '../application/customer_features_repository.dart';
 import 'auth_page.dart';
+import 'admin_dashboard_page.dart';
 import 'catalog_page.dart';
 import 'orders_page.dart';
 
@@ -28,6 +30,10 @@ class MainScaffold extends StatefulWidget {
     required this.markOrderReceived,
     required this.loginCustomer,
     required this.updateCustomerProfile,
+    required this.updateProfileImage,
+    required this.changePassword,
+    required this.adminDashboard,
+    required this.updateCatalogProduct,
     required this.registerCustomer,
     required this.logoutCustomer,
     required this.getCurrentCustomer,
@@ -53,6 +59,10 @@ class MainScaffold extends StatefulWidget {
   final MarkOrderReceivedUseCase markOrderReceived;
   final LoginCustomerUseCase loginCustomer;
   final UpdateCustomerProfileUseCase updateCustomerProfile;
+  final UpdateProfileImageUseCase updateProfileImage;
+  final ChangePasswordUseCase changePassword;
+  final AdminDashboardUseCase adminDashboard;
+  final UpdateCatalogProductUseCase updateCatalogProduct;
   final RegisterCustomerUseCase registerCustomer;
   final LogoutCustomerUseCase logoutCustomer;
   final GetCurrentCustomerUseCase getCurrentCustomer;
@@ -78,9 +88,26 @@ class _MainScaffoldState extends State<MainScaffold> {
   }
 
   Future<void> _onAuthSuccess() async {
-    await _syncAccountCart();
+    if (widget.getCurrentCustomer()?.isAdmin != true) await _syncAccountCart();
     if (!mounted) return;
     _navigateToTab(0);
+  }
+
+  void _onLogout() {
+    if (mounted)
+      setState(() {
+        _currentIndex = 0;
+        _cartSyncVersion++;
+      });
+  }
+
+  Future<void> _onAccountBlocked() async {
+    await widget.logoutCustomer();
+    if (!mounted) return;
+    setState(() {
+      _currentIndex = 2;
+      _cartSyncVersion++;
+    });
   }
 
   Future<void> _syncAccountCart() async {
@@ -100,8 +127,11 @@ class _MainScaffoldState extends State<MainScaffold> {
 
   @override
   Widget build(BuildContext context) {
+    final isAdmin = widget.getCurrentCustomer()?.isAdmin == true;
     final pages = [
       CatalogPage(
+        isAdmin: isAdmin,
+        updateCatalogProduct: widget.updateCatalogProduct,
         cartSyncVersion: _cartSyncVersion,
         getProducts: widget.getProducts,
         getCategories: widget.getCategories,
@@ -116,21 +146,28 @@ class _MainScaffoldState extends State<MainScaffold> {
         customerFeaturesRepository: widget.customerFeaturesRepository,
         onNavigateToAuth: () => _navigateToTab(2),
         onNavigateToOrders: () => _navigateToTab(1),
+        onAccountBlocked: _onAccountBlocked,
         isDarkMode: widget.isDarkMode,
         onToggleTheme: widget.onToggleTheme,
       ),
-      OrdersPage(
-        refreshVersion: _ordersRefreshVersion,
-        getCustomerOrders: widget.getCustomerOrders,
-        getOrderDetail: widget.getOrderDetail,
-        markOrderReceived: widget.markOrderReceived,
-        getCurrentCustomer: widget.getCurrentCustomer,
-        onNavigateToAuth: () => _navigateToTab(2),
-        customerFeaturesRepository: widget.customerFeaturesRepository,
-      ),
+      if (isAdmin)
+        AdminDashboardPage(dashboard: widget.adminDashboard)
+      else
+        OrdersPage(
+          refreshVersion: _ordersRefreshVersion,
+          getCustomerOrders: widget.getCustomerOrders,
+          getOrderDetail: widget.getOrderDetail,
+          markOrderReceived: widget.markOrderReceived,
+          getCurrentCustomer: widget.getCurrentCustomer,
+          onNavigateToAuth: () => _navigateToTab(2),
+          customerFeaturesRepository: widget.customerFeaturesRepository,
+        ),
       AuthPage(
         loginCustomer: widget.loginCustomer,
         updateCustomerProfile: widget.updateCustomerProfile,
+        updateProfileImage: widget.updateProfileImage,
+        changePassword: widget.changePassword,
+        adminDashboard: widget.adminDashboard,
         registerCustomer: widget.registerCustomer,
         logoutCustomer: widget.logoutCustomer,
         getCurrentCustomer: widget.getCurrentCustomer,
@@ -142,6 +179,7 @@ class _MainScaffoldState extends State<MainScaffold> {
         },
         customerFeaturesRepository: widget.customerFeaturesRepository,
         onAuthSuccess: _onAuthSuccess,
+        onLogout: _onLogout,
       ),
     ];
 
@@ -150,18 +188,20 @@ class _MainScaffoldState extends State<MainScaffold> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
         onDestinationSelected: _navigateToTab,
-        destinations: const [
-          NavigationDestination(
+        destinations: [
+          const NavigationDestination(
             icon: Icon(Icons.storefront_outlined),
             selectedIcon: Icon(Icons.storefront),
             label: 'Catálogo',
           ),
           NavigationDestination(
-            icon: Icon(Icons.receipt_long_outlined),
-            selectedIcon: Icon(Icons.receipt_long),
-            label: 'Mis Pedidos',
+            icon: Icon(
+              isAdmin ? Icons.bar_chart_outlined : Icons.receipt_long_outlined,
+            ),
+            selectedIcon: Icon(isAdmin ? Icons.bar_chart : Icons.receipt_long),
+            label: isAdmin ? 'Ventas' : 'Mis Pedidos',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.person_outline),
             selectedIcon: Icon(Icons.person),
             label: 'Mi Cuenta',

@@ -11,7 +11,7 @@ public sealed class SimpleTokenService
         Environment.GetEnvironmentVariable("Jwt__Secret") ??
         "DevelopmentOnly_ECommerce_Jwt_Secret_Configure_Jwt__Secret_In_Env");
 
-    public static string GenerateToken(int customerId, string name, string email, int partnerId)
+    public static string GenerateToken(int customerId, string name, string email, int partnerId, bool isAdmin = false)
     {
         var header = new { alg = "HS256", typ = "JWT" };
         var payload = new Dictionary<string, object>
@@ -20,6 +20,7 @@ public sealed class SimpleTokenService
             ["name"] = name,
             ["email"] = email,
             ["partner_id"] = partnerId,
+            ["admin"] = isAdmin,
             ["exp"] = DateTimeOffset.UtcNow.AddDays(7).ToUnixTimeSeconds()
         };
 
@@ -64,6 +65,10 @@ public sealed class SimpleTokenService
                 claims.Add(new Claim(ClaimTypes.Name, name.GetString() ?? string.Empty));
             if (root.TryGetProperty("partner_id", out var partnerId))
                 claims.Add(new Claim("partner_id", partnerId.GetInt32().ToString()));
+            if (root.TryGetProperty("admin", out var admin) && admin.GetBoolean())
+                claims.Add(new Claim(ClaimTypes.Role, "Admin"));
+            else
+                claims.Add(new Claim(ClaimTypes.Role, "Customer"));
 
             var identity = new ClaimsIdentity(claims, "Bearer");
             return new ClaimsPrincipal(identity);

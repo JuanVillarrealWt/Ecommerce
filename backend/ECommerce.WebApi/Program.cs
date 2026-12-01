@@ -23,6 +23,7 @@ builder.Services.Configure<StripePaymentOptions>(builder.Configuration.GetSectio
 
 // Clientes HTTP hacia Odoo
 builder.Services.AddHttpClient<IProductCatalog, OdooProductCatalog>((sp, client) => ConfigureOdooHttpClient(client, builder.Configuration));
+builder.Services.AddHttpClient<IAdminProductCatalog, OdooProductCatalog>((sp, client) => ConfigureOdooHttpClient(client, builder.Configuration));
 builder.Services.AddHttpClient<ICategoryCatalog, OdooCategoryCatalog>((sp, client) => ConfigureOdooHttpClient(client, builder.Configuration));
 builder.Services.AddHttpClient<IOrderService, OdooOrderService>((sp, client) => ConfigureOdooHttpClient(client, builder.Configuration));
 builder.Services.AddHttpClient<ICustomerService, CustomerService>((sp, client) => ConfigureOdooHttpClient(client, builder.Configuration));
@@ -35,6 +36,7 @@ builder.Services.AddSingleton<IOrderSnapshotStore, JsonOrderSnapshotStore>();
 // Casos de uso de la aplicación
 builder.Services.AddScoped<GetProducts>();
 builder.Services.AddScoped<GetProduct>();
+builder.Services.AddScoped<UpdateCatalogProduct>();
 builder.Services.AddScoped<ManageCustomerFeatures>();
 builder.Services.AddScoped<GetCategories>();
 builder.Services.AddScoped<RegisterCustomer>();

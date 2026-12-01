@@ -11,6 +11,7 @@ namespace ECommerce.Infrastructure.Odoo;
 public sealed class OdooOrderService(HttpClient http, IOptions<OdooOptions> options) : IOrderService
 {
     private readonly OdooOptions _options = options.Value;
+    private static readonly SemaphoreSlim InvoiceCreationLock = new(1, 1);
 
     public async Task<Order> CreateOrderAsync(
         int partnerId,
@@ -117,6 +118,105 @@ public sealed class OdooOrderService(HttpClient http, IOptions<OdooOptions> opti
             ?? throw new InvalidOperationException("Odoo confirmó el pedido pero no se pudo recuperar su estado.");
         await OdooProductCatalog.InvalidateCacheAsync(cancellationToken);
         return confirmedOrder;
+    }
+
+    public async Task EnsureCustomerInvoiceAsync(int orderId, CancellationToken cancellationToken = default)
+    {
+        ValidateCredentials();
+
+        // Stripe can retry a webhook, so serialize invoice creation and check
+        // Odoo before creating anything. This also recovers if the API stopped
+        // after Odoo created the invoice but before the webhook finished.
+        await InvoiceCreationLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (await HasCustomerInvoiceAsync(orderId, cancellationToken)) return;
+
+            var context = new
+            {
+                active_model = "sale.order",
+                active_ids = new[] { orderId }
+            };
+
+            // Use Odoo's standard invoice wizard so taxes, accounts, fiscal
+            // positions and the link to the sale order are handled by Odoo.
+            using var wizardRequest = CreateOdooRequest(
+                HttpMethod.Post,
+                "/json/2/sale.advance.payment.inv/create",
+                new
+                {
+                    vals_list = new[] { new { advance_payment_method = "delivered" } },
+                    context
+                });
+
+            using var wizardResponse = await http.SendAsync(wizardRequest, cancellationToken);
+            if (!wizardResponse.IsSuccessStatusCode)
+            {
+                var error = await wizardResponse.Content.ReadAsStringAsync(cancellationToken);
+                throw new InvalidOperationException(
+                    $"Odoo no pudo preparar la factura del pedido ({wizardResponse.StatusCode}): {error}");
+            }
+
+            using var wizardDoc = await JsonDocument.ParseAsync(
+                await wizardResponse.Content.ReadAsStreamAsync(cancellationToken),
+                cancellationToken: cancellationToken);
+            if (wizardDoc.RootElement.ValueKind != JsonValueKind.Array ||
+                wizardDoc.RootElement.GetArrayLength() == 0 ||
+                !wizardDoc.RootElement[0].TryGetInt32(out var wizardId))
+            {
+                throw new InvalidOperationException("Odoo no devolvió el identificador del asistente de factura.");
+            }
+
+            using var invoiceRequest = CreateOdooRequest(
+                HttpMethod.Post,
+                "/json/2/sale.advance.payment.inv/create_invoices",
+                new { ids = new[] { wizardId }, context });
+            using var invoiceResponse = await http.SendAsync(invoiceRequest, cancellationToken);
+            if (!invoiceResponse.IsSuccessStatusCode)
+            {
+                var error = await invoiceResponse.Content.ReadAsStringAsync(cancellationToken);
+                throw new InvalidOperationException(
+                    $"Odoo no pudo crear la factura del pedido ({invoiceResponse.StatusCode}): {error}");
+            }
+
+            if (!await HasCustomerInvoiceAsync(orderId, cancellationToken))
+            {
+                throw new InvalidOperationException(
+                    "Odoo procesó la solicitud, pero el pedido todavía no tiene una factura. " +
+                    "Revisa la política de facturación de los productos y los permisos del usuario técnico.");
+            }
+        }
+        finally
+        {
+            InvoiceCreationLock.Release();
+        }
+    }
+
+    private async Task<bool> HasCustomerInvoiceAsync(int orderId, CancellationToken cancellationToken)
+    {
+        using var request = CreateOdooRequest(HttpMethod.Post, "/json/2/sale.order/search_read", new
+        {
+            domain = new object[] { new object[] { "id", "=", orderId } },
+            fields = new[] { "invoice_ids" },
+            limit = 1
+        });
+
+        using var response = await http.SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            var error = await response.Content.ReadAsStringAsync(cancellationToken);
+            throw new InvalidOperationException(
+                $"Odoo no permitió consultar las facturas del pedido ({response.StatusCode}): {error}");
+        }
+
+        using var doc = await JsonDocument.ParseAsync(
+            await response.Content.ReadAsStreamAsync(cancellationToken),
+            cancellationToken: cancellationToken);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
+            throw new InvalidOperationException("No se encontró el pedido de Odoo para consultar su factura.");
+
+        var invoiceIds = doc.RootElement[0].GetProperty("invoice_ids");
+        return invoiceIds.ValueKind == JsonValueKind.Array && invoiceIds.GetArrayLength() > 0;
     }
 
     public async Task<IReadOnlyList<Order>> GetCustomerOrdersAsync(int partnerId, CancellationToken cancellationToken = default)

@@ -10,7 +10,7 @@ namespace ECommerce.WebApi.Controllers;
 
 [ApiController]
 [Route("api/customer/features")]
-[Authorize]
+[Authorize(Roles = "Customer")]
 public sealed class CustomerFeaturesController(
     ManageCustomerFeatures features,
     GetCustomerOrders getOrders,

@@ -27,6 +27,26 @@ class UpdateCustomerProfileUseCase {
       _repository.updateProfile(name, province, phone);
 }
 
+class UpdateProfileImageUseCase {
+  const UpdateProfileImageUseCase(this._repository);
+  final AuthRepository _repository;
+  Future<Customer> call(String image) => _repository.updateProfileImage(image);
+}
+
+class ChangePasswordUseCase {
+  const ChangePasswordUseCase(this._repository);
+  final AuthRepository _repository;
+  Future<void> call(String currentPassword, String newPassword) => _repository.changePassword(currentPassword, newPassword);
+}
+
+class AdminDashboardUseCase {
+  const AdminDashboardUseCase(this._repository);
+  final AuthRepository _repository;
+  Future<List<Map<String, dynamic>>> users() => _repository.adminUsers();
+  Future<Map<String, dynamic>> sales() => _repository.adminSales();
+  Future<void> setBlocked(int id, bool blocked) => _repository.setUserBlocked(id, blocked);
+}
+
 class LogoutCustomerUseCase {
   const LogoutCustomerUseCase(this._repository);
   final AuthRepository _repository;

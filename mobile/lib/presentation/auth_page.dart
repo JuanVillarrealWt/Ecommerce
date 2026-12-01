@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,11 +10,15 @@ import '../application/cart_use_cases.dart';
 import '../application/customer_features_repository.dart';
 import '../application/get_products.dart';
 import 'customer_features_page.dart';
+import 'admin_users_page.dart';
 
 class AuthPage extends StatefulWidget {
   const AuthPage({
     required this.loginCustomer,
     required this.updateCustomerProfile,
+    required this.updateProfileImage,
+    required this.changePassword,
+    required this.adminDashboard,
     required this.registerCustomer,
     required this.logoutCustomer,
     required this.getCurrentCustomer,
@@ -21,11 +28,15 @@ class AuthPage extends StatefulWidget {
     required this.onCartChanged,
     this.customerFeaturesRepository,
     this.onAuthSuccess,
+    this.onLogout,
     super.key,
   });
 
   final LoginCustomerUseCase loginCustomer;
   final UpdateCustomerProfileUseCase updateCustomerProfile;
+  final UpdateProfileImageUseCase updateProfileImage;
+  final ChangePasswordUseCase changePassword;
+  final AdminDashboardUseCase adminDashboard;
   final RegisterCustomerUseCase registerCustomer;
   final LogoutCustomerUseCase logoutCustomer;
   final GetCurrentCustomerUseCase getCurrentCustomer;
@@ -35,6 +46,7 @@ class AuthPage extends StatefulWidget {
   final VoidCallback onCartChanged;
   final CustomerFeaturesRepository? customerFeaturesRepository;
   final Future<void> Function()? onAuthSuccess;
+  final VoidCallback? onLogout;
 
   @override
   State<AuthPage> createState() => _AuthPageState();
@@ -207,6 +219,54 @@ class _AuthPageState extends State<AuthPage> {
     }
   }
 
+  Future<void> _changeProfileImage() async {
+    try {
+      final file = await openFile(
+        acceptedTypeGroups: [
+          const XTypeGroup(
+            label: 'Imágenes',
+            extensions: ['jpg', 'jpeg', 'png', 'webp'],
+          ),
+        ],
+      );
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.length > 5 * 1024 * 1024) {
+        throw Exception('La foto debe pesar menos de 5 MB.');
+      }
+      final ext = file.name.toLowerCase().split('.').last;
+      final mime = ext == 'png'
+          ? 'image/png'
+          : ext == 'webp'
+          ? 'image/webp'
+          : 'image/jpeg';
+      await widget.updateProfileImage(
+        'data:$mime;base64,${base64Encode(bytes)}',
+      );
+      if (mounted) setState(() {});
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  Future<void> _changePassword() async {
+    final updated = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _ChangePasswordDialog(
+        onSave: (current, next) => widget.changePassword(current, next),
+      ),
+    );
+    if (updated == true && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Contraseña actualizada.')));
+    }
+  }
+
   Future<void> _handleLogin() async {
     setState(() => _showFieldErrors = true);
     final email = _loginEmailController.text.trim();
@@ -370,6 +430,7 @@ class _AuthPageState extends State<AuthPage> {
       _obscureRegisterPassword = true;
       _obscureConfirmPassword = true;
     });
+    widget.onLogout?.call();
   }
 
   bool _hasRepeatedSpaces(String value) => value.contains('  ');
@@ -508,7 +569,27 @@ class _AuthPageState extends State<AuthPage> {
                     CircleAvatar(
                       radius: 46,
                       backgroundColor: colors.primary,
-                      child: Icon(Icons.person, size: 54, color: Colors.white),
+                      child: customer.profileImage == null
+                          ? const Icon(
+                              Icons.person,
+                              size: 54,
+                              color: Colors.white,
+                            )
+                          : ClipOval(
+                              child: Image.memory(
+                                base64Decode(
+                                  customer.profileImage!.split(',').last,
+                                ),
+                                width: 92,
+                                height: 92,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                    ),
+                    TextButton.icon(
+                      onPressed: _changeProfileImage,
+                      icon: const Icon(Icons.add_a_photo_outlined),
+                      label: const Text('Cambiar foto · máximo 5 MB'),
                     ),
                     const SizedBox(height: 16),
                     Text(
@@ -554,8 +635,29 @@ class _AuthPageState extends State<AuthPage> {
                         customer.phone,
                       ),
                     ),
+                    ListTile(
+                      leading: const Icon(Icons.lock_outline),
+                      title: const Text('Cambiar contraseña'),
+                      onTap: _changePassword,
+                    ),
+                    if (customer.isAdmin)
+                      ListTile(
+                        leading: const Icon(
+                          Icons.admin_panel_settings_outlined,
+                        ),
+                        title: const Text('Administrar usuarios'),
+                        subtitle: const Text('Bloquea o desbloquea cuentas'),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => AdminUsersPage(
+                              dashboard: widget.adminDashboard,
+                            ),
+                          ),
+                        ),
+                      ),
                     const Divider(height: 24),
-                    if (widget.customerFeaturesRepository != null) ...[
+                    if (!customer.isAdmin &&
+                        widget.customerFeaturesRepository != null) ...[
                       ListTile(
                         leading: const Icon(Icons.favorite_border),
                         title: const Text('Favoritos y direcciones'),
@@ -1000,6 +1102,269 @@ class _AuthPageState extends State<AuthPage> {
       ),
     );
   }
+}
+
+class _ChangePasswordDialog extends StatefulWidget {
+  const _ChangePasswordDialog({required this.onSave});
+
+  final Future<void> Function(String currentPassword, String newPassword)
+  onSave;
+
+  @override
+  State<_ChangePasswordDialog> createState() => _ChangePasswordDialogState();
+}
+
+class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
+  final _current = TextEditingController();
+  final _next = TextEditingController();
+  final _confirm = TextEditingController();
+  bool _attempted = false;
+  bool _saving = false;
+  String? _error;
+
+  bool get _hasChanges =>
+      _current.text.isNotEmpty ||
+      _next.text.isNotEmpty ||
+      _confirm.text.isNotEmpty;
+
+  bool _matches(RegExp pattern) => pattern.hasMatch(_next.text);
+
+  bool get _strong =>
+      _next.text.length >= 8 &&
+      _next.text.length <= 50 &&
+      !RegExp(r'\s').hasMatch(_next.text) &&
+      _matches(RegExp(r'[A-Z]')) &&
+      _matches(RegExp(r'[a-z]')) &&
+      _matches(RegExp(r'\d')) &&
+      _matches(RegExp(r'[^A-Za-z0-9]'));
+
+  bool get _valid =>
+      _current.text.isNotEmpty && _strong && _confirm.text == _next.text;
+
+  @override
+  void dispose() {
+    _current.dispose();
+    _next.dispose();
+    _confirm.dispose();
+    super.dispose();
+  }
+
+  Widget _check(String label, bool valid, {bool show = true}) {
+    final color = valid
+        ? Colors.green
+        : show
+        ? Theme.of(context).colorScheme.error
+        : Theme.of(context).colorScheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.only(top: 3),
+      child: Row(
+        children: [
+          Icon(
+            valid ? Icons.check_circle : Icons.circle_outlined,
+            size: 16,
+            color: color,
+          ),
+          const SizedBox(width: 7),
+          Text(label, style: TextStyle(fontSize: 12, color: color)),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _cancel() async {
+    if (_saving) return;
+    if (!_hasChanges) {
+      Navigator.of(context).pop(false);
+      return;
+    }
+    final discard = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('¿Descartar los datos?'),
+        content: const Text(
+          'Ya escribiste información. ¿Quieres descartarla y salir?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Seguir editando'),
+          ),
+          FilledButton.tonal(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Descartar'),
+          ),
+        ],
+      ),
+    );
+    if (discard == true && mounted) Navigator.of(context).pop(false);
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _attempted = true;
+      _error = null;
+    });
+    if (!_valid) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Confirmar cambio'),
+        content: const Text('¿Confirmas que quieres actualizar tu contraseña?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Revisar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Actualizar contraseña'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      await widget.onSave(_current.text, _next.text);
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = error.toString().replaceFirst('HttpException: ', '');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope<bool>(
+    canPop: false,
+    child: AlertDialog(
+      title: const Text('Cambiar contraseña'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _current,
+              obscureText: true,
+              maxLength: 50,
+              enabled: !_saving,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: 'Contraseña actual',
+                errorText: _attempted && _current.text.isEmpty
+                    ? 'Este campo no puede estar vacío.'
+                    : null,
+              ),
+            ),
+            TextField(
+              controller: _next,
+              obscureText: true,
+              maxLength: 50,
+              enabled: !_saving,
+              inputFormatters: [
+                LengthLimitingTextInputFormatter(50),
+                FilteringTextInputFormatter.deny(RegExp(r'\s')),
+              ],
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: 'Nueva contraseña',
+                errorText: _attempted && !_strong
+                    ? 'Cumple todos los requisitos indicados.'
+                    : null,
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _check(
+                    'Entre 8 y 50 caracteres',
+                    _next.text.length >= 8 && _next.text.length <= 50,
+                    show: _next.text.isNotEmpty,
+                  ),
+                  _check(
+                    'Una letra mayúscula',
+                    _matches(RegExp(r'[A-Z]')),
+                    show: _next.text.isNotEmpty,
+                  ),
+                  _check(
+                    'Una letra minúscula',
+                    _matches(RegExp(r'[a-z]')),
+                    show: _next.text.isNotEmpty,
+                  ),
+                  _check(
+                    'Un número',
+                    _matches(RegExp(r'\d')),
+                    show: _next.text.isNotEmpty,
+                  ),
+                  _check(
+                    'Un símbolo, sin espacios',
+                    _matches(RegExp(r'[^A-Za-z0-9]')) &&
+                        !RegExp(r'\s').hasMatch(_next.text),
+                    show: _next.text.isNotEmpty,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _confirm,
+              obscureText: true,
+              maxLength: 50,
+              enabled: !_saving,
+              inputFormatters: [
+                LengthLimitingTextInputFormatter(50),
+                FilteringTextInputFormatter.deny(RegExp(r'\s')),
+              ],
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: 'Repetir contraseña',
+                errorText: _attempted && _confirm.text != _next.text
+                    ? 'Las contraseñas no coinciden.'
+                    : null,
+              ),
+            ),
+            if (_confirm.text.isNotEmpty)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: _check(
+                  'Las contraseñas coinciden',
+                  _confirm.text == _next.text,
+                ),
+              ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : _cancel,
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: _saving
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Continuar'),
+        ),
+      ],
+    ),
+  );
 }
 
 class _ProfileEditDialog extends StatefulWidget {

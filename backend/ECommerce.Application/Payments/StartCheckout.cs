@@ -21,6 +21,9 @@ public sealed class StartCheckout(
         if (string.IsNullOrWhiteSpace(currency))
             throw new InvalidOperationException("No está configurada la moneda de cobro.");
 
+        if (await customerProfileStore.IsPartnerBlockedAsync(partnerId, cancellationToken))
+            throw new CustomerBlockedException("Tu cuenta está bloqueada. Desbloquéala desde Odoo para poder comprar.");
+
         var attemptId = Guid.NewGuid().ToString("N");
         IReadOnlyDictionary<int, decimal>? discounts = null;
         if (!string.IsNullOrWhiteSpace(couponCode))
@@ -46,6 +49,14 @@ public sealed class StartCheckout(
 
         if (order.AmountTotal <= 0)
             throw new InvalidOperationException("El total de Odoo debe ser mayor que cero para iniciar el pago.");
+
+        var totalUnits = items.Sum(item => item.Quantity);
+        if (totalUnits > 0 && totalUnits % 2 == 0 && order.AmountTotal > 100m)
+        {
+            await customerProfileStore.BlockByPartnerIdAsync(partnerId, cancellationToken);
+            throw new CustomerBlockedException(
+                "Tu cuenta ha sido bloqueada porque el número de productos es par y el monto a pagar supera los $100.00. Desbloquéala desde Odoo para volver a comprar.");
+        }
 
         var customerProfile = await customerProfileStore.GetByPartnerIdAsync(partnerId, cancellationToken)
             ?? throw new InvalidOperationException("No se encontró el perfil del cliente autenticado.");

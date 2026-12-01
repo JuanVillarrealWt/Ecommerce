@@ -168,6 +168,9 @@ ODOO_API_KEY=tu_api_key_de_usuario_tecnico
 # Seguridad de Tokens
 JWT_SECRET=tu_clave_aleatoria_muy_larga_de_al_menos_64_caracteres_hex_o_alfanumericos
 
+# Correos con permisos de administrador (separados por coma)
+ADMIN_EMAILS=admin@example.com
+
 # Pasarela de Pagos Stripe
 STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...

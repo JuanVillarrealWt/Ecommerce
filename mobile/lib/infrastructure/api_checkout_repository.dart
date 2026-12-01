@@ -51,6 +51,14 @@ class ApiCheckoutRepository implements CheckoutRepository {
         const Duration(seconds: 30),
       );
       final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode == 403) {
+        throw BlockedCustomerException(
+          _errorMessage(
+            body,
+            'Tu cuenta está bloqueada. Desbloquéala desde Odoo para comprar.',
+          ),
+        );
+      }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException(_errorMessage(body, 'No se pudo iniciar el pago.'));
       }

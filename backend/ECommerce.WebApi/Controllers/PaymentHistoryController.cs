@@ -6,7 +6,7 @@ namespace ECommerce.WebApi.Controllers;
 
 [ApiController]
 [Route("api/payments/history")]
-[Authorize]
+[Authorize(Roles = "Customer")]
 public sealed class PaymentHistoryController(IPaymentAttemptStore attempts) : ControllerBase
 {
     [HttpGet]

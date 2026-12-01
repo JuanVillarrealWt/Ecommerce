@@ -17,7 +17,7 @@ public sealed class CheckoutController(
     IPaymentAttemptStore paymentAttemptStore,
     ManageCustomerFeatures customerFeatures) : ControllerBase
 {
-    [Authorize]
+    [Authorize(Roles = "Customer")]
     [HttpPost("payments")]
     [ProducesResponseType<CheckoutResponse>(StatusCodes.Status201Created)]
     public async Task<ActionResult<CheckoutResponse>> Start(
@@ -73,6 +73,15 @@ public sealed class CheckoutController(
                 result.AttemptId, result.ClientSecret, result.CustomerId,
                 result.CustomerSessionClientSecret, result.OrderName, result.AmountTotal, result.Currency));
         }
+        catch (ECommerce.Application.Customers.CustomerBlockedException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+            {
+                Title = "Usuario bloqueado",
+                Detail = ex.Message,
+                Status = StatusCodes.Status403Forbidden
+            });
+        }
         catch (ArgumentException ex)
         {
             return BadRequest(new ProblemDetails { Title = "Solicitud inválida", Detail = ex.Message, Status = StatusCodes.Status400BadRequest });
@@ -83,7 +92,7 @@ public sealed class CheckoutController(
         }
     }
 
-    [Authorize]
+    [Authorize(Roles = "Customer")]
     [HttpPost("payments/{attemptId}/confirmation")]
     public async Task<ActionResult<PrepareCheckoutConfirmationResponse>> PrepareConfirmation(
         string attemptId,
@@ -105,7 +114,7 @@ public sealed class CheckoutController(
         }
     }
 
-    [Authorize]
+    [Authorize(Roles = "Customer")]
     [HttpGet("payments/{attemptId}")]
     [ProducesResponseType<CheckoutStatusResponse>(StatusCodes.Status200OK)]
     public async Task<ActionResult<CheckoutStatusResponse>> Status(string attemptId, CancellationToken cancellationToken)

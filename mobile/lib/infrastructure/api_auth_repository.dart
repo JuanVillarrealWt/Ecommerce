@@ -33,6 +33,8 @@ class ApiAuthRepository implements AuthRepository {
         partnerId: data['partnerId'] as int,
         province: data['province'] as String? ?? '',
         phone: data['phone'] as String? ?? '',
+        profileImage: data['profileImage'] as String?,
+        isAdmin: data['isAdmin'] as bool? ?? false,
       );
     } catch (_) {
       _authToken = null;
@@ -57,6 +59,8 @@ class ApiAuthRepository implements AuthRepository {
         'partnerId': customer.partnerId,
         'province': customer.province,
         'phone': customer.phone,
+        'profileImage': customer.profileImage,
+        'isAdmin': customer.isAdmin,
       }),
     );
   }
@@ -147,6 +151,8 @@ class ApiAuthRepository implements AuthRepository {
         partnerId: custJson['partnerId'] as int,
         province: custJson['province'] as String? ?? '',
         phone: custJson['phone'] as String? ?? '',
+        profileImage: custJson['profileImage'] as String?,
+        isAdmin: custJson['isAdmin'] as bool? ?? false,
       );
       await _persistSession();
 
@@ -192,6 +198,8 @@ class ApiAuthRepository implements AuthRepository {
         partnerId: json['partnerId'] as int,
         province: json['province'] as String? ?? '',
         phone: json['phone'] as String? ?? '',
+        profileImage: json['profileImage'] as String?,
+        isAdmin: json['isAdmin'] as bool? ?? false,
       );
       await _persistSession();
       return _currentCustomer!;
@@ -199,6 +207,57 @@ class ApiAuthRepository implements AuthRepository {
       client.close(force: true);
     }
   }
+
+  Future<Map<String, dynamic>> _authorizedJson(String path, Map<String, Object?> data) async {
+    final token = _authToken;
+    if (token == null) throw const HttpException('Inicia sesión para continuar.');
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final request = await client.putUrl(Uri.parse('$_baseUrl$path'));
+      request.headers.contentType = ContentType.json;
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      request.write(jsonEncode(data));
+      final response = await request.close().timeout(const Duration(seconds: 20));
+      final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode < 200 || response.statusCode >= 300) throw HttpException(_extractErrorMessage(body, 'No se pudo guardar el cambio.'));
+      return body.isEmpty ? {} : jsonDecode(body) as Map<String, dynamic>;
+    } finally { client.close(force: true); }
+  }
+
+  @override
+  Future<Customer> updateProfileImage(String image) async {
+    final json = await _authorizedJson('/api/auth/profile/image', {'image': image});
+    final current = _currentCustomer!;
+    _currentCustomer = Customer(id: current.id, name: current.name, email: current.email, partnerId: current.partnerId, province: current.province, phone: current.phone, profileImage: json['profileImage'] as String?, isAdmin: current.isAdmin);
+    await _persistSession();
+    return _currentCustomer!;
+  }
+
+  @override
+  Future<void> changePassword(String currentPassword, String newPassword) async {
+    await _authorizedJson('/api/auth/password', {'currentPassword': currentPassword, 'newPassword': newPassword});
+  }
+
+  Future<dynamic> _adminGet(String path) async {
+    final token = _authToken;
+    if (token == null) throw const HttpException('Inicia sesión para continuar.');
+    final client = HttpClient();
+    try {
+      final request = await client.getUrl(Uri.parse('$_baseUrl$path'));
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      final response = await request.close();
+      final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode < 200 || response.statusCode >= 300) throw HttpException(_extractErrorMessage(body, 'Acceso de administrador requerido.'));
+      return jsonDecode(body);
+    } finally { client.close(force: true); }
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> adminUsers() async => ((await _adminGet('/api/admin/users')) as List).cast<Map<String, dynamic>>();
+  @override
+  Future<Map<String, dynamic>> adminSales() async => (await _adminGet('/api/admin/sales')) as Map<String, dynamic>;
+  @override
+  Future<void> setUserBlocked(int id, bool blocked) async { await _authorizedJson('/api/admin/users/$id/block', {'blocked': blocked}); }
 
   @override
   Future<void> logout() async {

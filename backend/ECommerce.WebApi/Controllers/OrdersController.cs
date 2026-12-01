@@ -8,7 +8,7 @@ namespace ECommerce.WebApi.Controllers;
 
 [ApiController]
 [Route("api/orders")]
-[Authorize]
+[Authorize(Roles = "Customer")]
 public sealed class OrdersController(
     GetCustomerOrders getCustomerOrders,
     GetCustomerOrderDetail getCustomerOrderDetail,

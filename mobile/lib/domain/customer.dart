@@ -6,6 +6,8 @@ class Customer {
     required this.partnerId,
     this.province = '',
     this.phone = '',
+    this.profileImage,
+    this.isAdmin = false,
   });
 
   final int id;
@@ -14,5 +16,7 @@ class Customer {
   final int partnerId;
   final String province;
   final String phone;
+  final String? profileImage;
+  final bool isAdmin;
 }
 
